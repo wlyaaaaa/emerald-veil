@@ -23,6 +23,7 @@ internal sealed class VeilController : IAsyncDisposable
     private string? _hotKeyError;
     private readonly PreviewSession _preview = new();
     private ulong _suppressIdleUntilTick64;
+    // Check on the first monitor tick. Windows can reject setting changes during logon.
     private ulong _nextRuntimePolicyCheckTick64;
     private IdleObservation _lastObservation = new(false, TimeSpan.Zero);
     private string? _lastMonitorError;
@@ -37,8 +38,6 @@ internal sealed class VeilController : IAsyncDisposable
         _window = window;
         _inputSource = inputSource;
         _policy = new VeilActivationPolicy(activationDelay);
-        _nextRuntimePolicyCheckTick64 = NativeMethods.GetTickCount64() +
-            (ulong)RuntimePolicyMaintenanceInterval.TotalMilliseconds;
     }
 
     internal TimeSpan ActivationDelay => _policy.ActivationDelay;

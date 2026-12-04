@@ -196,7 +196,8 @@ public sealed class RuntimeContractSourceTests
         Assert.Contains("RequestImmediateDisplay()", tray);
         Assert.DoesNotContain("_isPaused", controller);
         Assert.DoesNotContain("SetPaused", controller);
-        Assert.Contains("if (NativeBubblesSettings.IsEnabled()) _ = NativeBubblesSettings.EnsureRuntimePolicy();", app);
+        // The unguarded logon path must not kill the resident on a temporary Windows error.
+        Assert.DoesNotContain("EnsureRuntimePolicy()", app);
         Assert.DoesNotContain("\"pause\"", app);
         Assert.DoesNotContain("\"resume\"", app);
         Assert.DoesNotContain("暂停本次会话", tray);

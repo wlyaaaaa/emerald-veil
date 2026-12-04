@@ -49,17 +49,19 @@ public partial class App : System.Windows.Application
             }
             return;
         }
-        _residentResultPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "EmeraldVeil", "last-result.json");
         if (command is "status")
         {
-            _residentFailure = "屏保常驻程序未运行，自动屏保和快捷键不可用";
-            ResidentResult.TryWrite(_residentResultPath, "failed", _residentFailure);
-            WriteCommandResponse(JsonSerializer.Serialize(new { status = "not-running", reason_zh = _residentFailure }));
+            WriteCommandResponse(JsonSerializer.Serialize(new
+            {
+                status = "not-running",
+                reason_zh = "屏保常驻程序未运行，自动屏保和快捷键不可用",
+            }));
             Shutdown(2);
             return;
         }
 
+        _residentResultPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "EmeraldVeil", "last-result.json");
         DispatcherUnhandledException += (_, args) => RecordFailure(args.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, args) => RecordFailure(args.ExceptionObject as Exception);
         // The resident is the sole hotkey owner. Ask Windows to restart this same
@@ -69,8 +71,6 @@ public partial class App : System.Windows.Application
         if (restartRegistration < 0)
             System.Diagnostics.Debug.WriteLine($"RegisterApplicationRestart failed: 0x{restartRegistration:X8}");
 
-        // Read-only commands above never reconstruct settings or start a watchdog.
-        if (NativeBubblesSettings.IsEnabled()) _ = NativeBubblesSettings.EnsureRuntimePolicy();
         var activationDelay = ReadActivationDelay(e.Args);
         var inputFilter = new InputActivityFilter();
         _inputObserver = new LowLevelInputObserver(inputFilter);
