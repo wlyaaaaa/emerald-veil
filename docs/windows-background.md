@@ -1,6 +1,6 @@
 # Windows 壁纸与锁屏恢复
 
-当前选用 **雨林黑猫 · 更绿版**的 3840 × 2160 图片，保留用户选定的绿色雨林、苔石和右上角黑猫。所有 Windows 屏幕（包括 VDD）的底层 Windows 桌面壁纸与真正的系统锁屏共用 `assets/verdant-rain-4k.png`。已有 Wallpaper Engine 继续显示自己的内容。本设置入口不修改 Wallpaper Engine，也不安装或启停泡泡程序。泡泡默认固定使用 Wallpaper Engine 创意工坊的 The Green River（2408302288），不随 VDD 当前选图改变。有 VDD 的台式机优先用原版场景，场景不可用或持续灰屏时改用 `%LOCALAPPDATA%\EmeraldVeil\TheGreenRiver.png` 中台式机渲染出的 3840 × 2160 完整画面。无 VDD 的单屏笔记本有这张图就直接等比居中显示，打开 Wallpaper Engine 也不会改用另一套配色或裁掉画面。最终兜底用这里配置的 Windows 壁纸。换机时从原电脑复制这张图到同一位置，使用 Wallpaper Engine 时还需恢复该作品。仓库不附带作品或渲染图。
+当前选用 **雨林黑猫 · 更绿版**的 3840 × 2160 图片，保留用户选定的绿色雨林、苔石和右上角黑猫。所有 Windows 屏幕（包括 VDD）的底层 Windows 桌面壁纸与真正的系统锁屏共用 `assets/verdant-rain-4k.png`。已有 Wallpaper Engine 继续显示自己的内容。本设置入口不修改 Wallpaper Engine，也不安装或启停泡泡程序。泡泡默认固定使用 Wallpaper Engine 创意工坊的 The Green River（2408302288），不随 VDD 当前选图改变。有 VDD 的台式机优先用原版场景，场景不可用或持续灰屏时改用 `%LOCALAPPDATA%\EmeraldVeil\TheGreenRiver.png` 中按屏幕比例渲染的画面。台式机用 3840 × 2160，笔记本用 2880 × 1800。两份都用台式机上该作品的同一套调色，从 Wallpaper Engine 独立窗口取不带泡泡的背景，保留桥和船，铺满各自屏幕。无 VDD 的单屏笔记本有这张图就直接等比居中显示，打开 Wallpaper Engine 也不会改用另一套配色或裁掉画面。最终兜底用这里配置的 Windows 壁纸。换机时复制与目标屏幕比例一致的那份图到同一位置，比例变了就按新比例从原场景重新渲染，使用 Wallpaper Engine 时还需恢复该作品。仓库不附带作品或渲染图。
 
 该静态图只定义 Windows 壁纸与锁屏基线；更换静态图片不需要重建 Emerald Veil。来源尺寸与处理方式记录在选图清单中，不把放大后的尺寸当作原生生成分辨率。已终止的动态雨幕实验只保留 `experiments/verdant-rain/ART_DIRECTION.md` 中的方向与结论，运行时不使用实验代码或旧原画。PNG 是 sRGB SDR，未宣称 HDR 或 10 位输出。
 
