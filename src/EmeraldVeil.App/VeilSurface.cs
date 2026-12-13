@@ -14,19 +14,21 @@ internal sealed class VeilSurface : FrameworkElement
     private Brush _color = Brushes.Black;
     private int _position = 4;
     internal VeilSurface() { IsHitTestVisible = false; }
-    internal bool ShowingPreview { get; private set; }
-    internal void Load(VddBackground source, bool usePreview = true)
+    internal bool ShowingSavedFrame { get; private set; }
+    internal void Load(VddBackground source, bool useSavedFrame = true)
     {
         _image = null;
         _color = new SolidColorBrush(Color.FromRgb((byte)source.Color, (byte)(source.Color >> 8), (byte)(source.Color >> 16)));
-        if (usePreview && source.Preview is not null)
+        if (useSavedFrame && source.SavedFrame is not null)
         {
-            try { _image = Decode(source.Preview); }
+            try { _image = Decode(source.SavedFrame); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException) { }
         }
-        ShowingPreview = _image is not null;
-        _position = ShowingPreview ? 4 : source.Position;
-        if (!ShowingPreview && !string.IsNullOrWhiteSpace(source.Image)) _image = Decode(source.Image);
+        ShowingSavedFrame = _image is not null;
+        // Fit the full 16:9 render on every screen. Only the Windows wallpaper uses its own fit policy.
+        _position = ShowingSavedFrame ? 3 : source.Position;
+        if (ShowingSavedFrame) _color = Brushes.Black;
+        if (!ShowingSavedFrame && !string.IsNullOrWhiteSpace(source.Image)) _image = Decode(source.Image);
         InvalidateVisual();
 
         static BitmapImage Decode(string file)
@@ -59,7 +61,7 @@ internal sealed class VeilSurface : FrameworkElement
                     Math.Min(bounds.Width / image.Width, bounds.Height / image.Height) :
                     Math.Max(bounds.Width / image.Width, bounds.Height / image.Height);
                 var target = _position == 2 ? bounds : new Rect((bounds.Width-image.Width*scale)/2,
-                    ShowingPreview ? 0 : (bounds.Height-image.Height*scale)/2, image.Width*scale, image.Height*scale);
+                    (bounds.Height-image.Height*scale)/2, image.Width*scale, image.Height*scale);
                 drawing.DrawImage(image, target);
             }
         }

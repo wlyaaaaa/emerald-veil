@@ -35,7 +35,7 @@ internal sealed class VeilWindow : Window, IDisposable
     private int _failureCount;
     private VddBackground? _backgroundSource;
     private VddBackground? _lastBackgroundSource;
-    private bool _skipScene, _skipPreview;
+    private bool _skipScene, _skipSavedFrame;
     private string? _lastBackgroundKind;
     private WallpaperEngineBackground? _engineBackground;
     private string? _backgroundError;
@@ -100,7 +100,7 @@ internal sealed class VeilWindow : Window, IDisposable
             sourceFile = _lastBackgroundKind switch
             {
                 "wallpaper-engine-workshop" => _lastBackgroundSource?.Selection?.File,
-                "workshop-preview" => _lastBackgroundSource?.Preview,
+                "rendered-frame" => _lastBackgroundSource?.SavedFrame,
                 _ => _lastBackgroundSource?.Image,
             },
             window = _engineBackground?.WindowName,
@@ -136,7 +136,7 @@ internal sealed class VeilWindow : Window, IDisposable
             return;
         }
         _activeTarget = target;
-        if (_recovery.FailureCount == 0) _skipScene = _skipPreview = false;
+        if (_recovery.FailureCount == 0) _skipScene = _skipSavedFrame = false;
         _launchInProgress = true;
         _state = "initializing";
         _launchCount++;
@@ -184,10 +184,10 @@ internal sealed class VeilWindow : Window, IDisposable
                     _backgroundError = "Wallpaper Engine did not produce a usable frame before capture.";
                     _surface.InvalidateVisual();
                 }
-                else if (_surface.ShowingPreview)
+                else if (_surface.ShowingSavedFrame)
                 {
-                    _surface.Load(_backgroundSource!, usePreview: false);
-                    _backgroundError = "The Workshop preview remained blank.";
+                    _surface.Load(_backgroundSource!, useSavedFrame: false);
+                    _backgroundError = "The saved scene frame remained blank.";
                 }
                 else throw new InvalidOperationException("The Windows wallpaper frame remained blank.");
                 _lastBackgroundKind = BackgroundKind;
@@ -201,7 +201,7 @@ internal sealed class VeilWindow : Window, IDisposable
             if (!await HasEntryFrameAsync(target, token, native: true))
             {
                 _skipScene = true;
-                _skipPreview = _engineBackground is null;
+                _skipSavedFrame = _engineBackground is null;
                 throw new InvalidOperationException("Native Bubbles captured a blank background.");
             }
             if (!_nativeBubbles.TryGetWindowHandle(out _))
@@ -225,7 +225,7 @@ internal sealed class VeilWindow : Window, IDisposable
     }
 
     private string BackgroundKind => _engineBackground is not null ? "wallpaper-engine-workshop" :
-        _surface.ShowingPreview ? "workshop-preview" : "windows-vdd";
+        _surface.ShowingSavedFrame ? "rendered-frame" : "windows-vdd";
 
     private async Task UpdateBackgroundAsync(VeilDisplay target, CancellationToken token)
     {
@@ -237,7 +237,7 @@ internal sealed class VeilWindow : Window, IDisposable
         {
             var source = VddBackgroundSource.Read();
             if (source == _backgroundSource && (_engineBackground is null || _engineBackground.IsAlive)) return;
-            _surface.Load(source, usePreview: !_skipPreview);
+            _surface.Load(source, useSavedFrame: !_skipSavedFrame);
             string? error = null;
             if (_skipScene)
                 error = "Using a static fallback after a blank native snapshot.";

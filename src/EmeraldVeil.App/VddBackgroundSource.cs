@@ -7,7 +7,7 @@ using EmeraldVeil.Core;
 namespace EmeraldVeil.App;
 
 internal sealed record VddBackground(string MonitorId, string Image, uint Color, int Position,
-    int EnginePid = 0, string? EngineExe = null, WallpaperSelection? Selection = null, string? Preview = null);
+    int EnginePid = 0, string? EngineExe = null, WallpaperSelection? Selection = null, string? SavedFrame = null);
 
 internal static class VddBackgroundSource
 {
@@ -33,20 +33,26 @@ internal static class VddBackgroundSource
         {
             var monitorIds = Enumerable.Range(0, checked((int)desktop.GetMonitorDevicePathCount()))
                 .Select(index => desktop.GetMonitorDevicePathAt((uint)index)).ToArray();
-            string id = WallpaperSelection.SingleScreenFallback(monitorIds) ??
+            string? singleScreen = WallpaperSelection.SingleScreenFallback(monitorIds);
+            string id = singleScreen ??
                 monitorIds.Single(monitor => monitor.Contains("#MTT1337#", StringComparison.OrdinalIgnoreCase));
             result = new VddBackground(id, desktop.GetWallpaper(id), desktop.GetBackgroundColor(), desktop.GetPosition());
+            string frame = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "EmeraldVeil", "TheGreenRiver.png");
+            if (File.Exists(frame))
+            {
+                result = result with { SavedFrame = frame };
+                // Keep the original color grading and full composition on a standalone panel.
+                if (singleScreen is not null) return result;
+            }
         }
         finally { Marshal.FinalReleaseComObject(desktop); }
 
-        // The registered install locates the Workshop copy even when the engine is off.
         // Never start the desktop engine or select the user's current desktop scene.
         if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\WallpaperEngine", "installPath", null)
             is not string executable || !Path.IsPathFullyQualified(executable)) return result;
         string directory = Path.GetDirectoryName(executable)!;
         string work = Path.GetFullPath(Path.Combine(directory, "..", "..", "workshop", "content", "431960", "2408302288"));
-        string preview = Path.Combine(work, "preview.jpg");
-        if (File.Exists(preview)) result = result with { Preview = preview };
         string scene = Path.Combine(work, "scene.pkg");
         if (!File.Exists(scene)) return result;
 
