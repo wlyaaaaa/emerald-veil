@@ -7,7 +7,7 @@ public sealed record WallpaperSelection(string Location, string File, string Pro
         monitorIds.Count == 1 && !monitorIds[0].Contains("#MTT1337#", StringComparison.OrdinalIgnoreCase)
             ? monitorIds[0] : null;
 
-    public static WallpaperSelection? Read(string json, string user, string monitorId)
+    public static WallpaperSelection? Read(string json, string user, string monitorId, string? pinnedFile = null)
     {
         using var document = JsonDocument.Parse(json);
         if (!document.RootElement.TryGetProperty(user, out var profile) ||
@@ -19,11 +19,15 @@ public sealed record WallpaperSelection(string Location, string File, string Pro
         if (exact.Length != 1 || !exact[0].Value.TryGetProperty("location", out var index) ||
             !index.TryGetInt32(out int number) || number < 0) return null;
         string location = "Monitor" + number;
-        if (!general.TryGetProperty("wallpaperconfig", out var configuration) ||
-            !configuration.TryGetProperty("selectedwallpapers", out var selected) ||
-            !selected.TryGetProperty(location, out var wallpaper) ||
-            !wallpaper.TryGetProperty("file", out var fileValue)) return null;
-        string? file = fileValue.GetString();
+        string? file = pinnedFile;
+        if (file is null)
+        {
+            if (!general.TryGetProperty("wallpaperconfig", out var configuration) ||
+                !configuration.TryGetProperty("selectedwallpapers", out var selected) ||
+                !selected.TryGetProperty(location, out var wallpaper) ||
+                !wallpaper.TryGetProperty("file", out var fileValue)) return null;
+            file = fileValue.GetString();
+        }
         if (string.IsNullOrWhiteSpace(file)) return null;
         var properties = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         if (profile.TryGetProperty("wproperties", out var allProperties))

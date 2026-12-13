@@ -14,18 +14,27 @@ internal sealed class VeilSurface : FrameworkElement
     private Brush _color = Brushes.Black;
     private int _position = 4;
     internal VeilSurface() { IsHitTestVisible = false; }
-    internal void Load(VddBackground source)
+    internal bool ShowingPreview { get; private set; }
+    internal void Load(VddBackground source, bool usePreview = true)
     {
         _image = null;
         _color = new SolidColorBrush(Color.FromRgb((byte)source.Color, (byte)(source.Color >> 8), (byte)(source.Color >> 16)));
-        _position = source.Position;
-        if (!string.IsNullOrWhiteSpace(source.Image))
+        if (usePreview && source.Preview is not null)
         {
-            using var stream = new FileStream(source.Image, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad;
-            image.StreamSource = stream; image.EndInit(); image.Freeze(); _image = image;
+            try { _image = Decode(source.Preview); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or FileFormatException) { }
         }
+        ShowingPreview = _image is not null;
+        _position = ShowingPreview ? 4 : source.Position;
+        if (!ShowingPreview && !string.IsNullOrWhiteSpace(source.Image)) _image = Decode(source.Image);
         InvalidateVisual();
+
+        static BitmapImage Decode(string file)
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = stream; image.EndInit(); image.Freeze(); return image;
+        }
     }
     internal void StartAnimation() => InvalidateVisual();
     internal void StopAnimation() { }
@@ -50,7 +59,7 @@ internal sealed class VeilSurface : FrameworkElement
                     Math.Min(bounds.Width / image.Width, bounds.Height / image.Height) :
                     Math.Max(bounds.Width / image.Width, bounds.Height / image.Height);
                 var target = _position == 2 ? bounds : new Rect((bounds.Width-image.Width*scale)/2,
-                    (bounds.Height-image.Height*scale)/2, image.Width*scale, image.Height*scale);
+                    ShowingPreview ? 0 : (bounds.Height-image.Height*scale)/2, image.Width*scale, image.Height*scale);
                 drawing.DrawImage(image, target);
             }
         }

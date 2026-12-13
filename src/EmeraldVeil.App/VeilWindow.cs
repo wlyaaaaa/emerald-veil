@@ -35,6 +35,7 @@ internal sealed class VeilWindow : Window, IDisposable
     private int _failureCount;
     private VddBackground? _backgroundSource;
     private VddBackground? _lastBackgroundSource;
+    private bool _skipScene, _skipPreview;
     private string? _lastBackgroundKind;
     private WallpaperEngineBackground? _engineBackground;
     private string? _backgroundError;
@@ -96,7 +97,12 @@ internal sealed class VeilWindow : Window, IDisposable
             active = _veilVisible,
             kind = _lastBackgroundKind,
             sourceMonitor = (_backgroundSource ?? _lastBackgroundSource)?.MonitorId,
-            sourceFile = (_backgroundSource ?? _lastBackgroundSource)?.Selection?.File ?? (_backgroundSource ?? _lastBackgroundSource)?.Image,
+            sourceFile = _lastBackgroundKind switch
+            {
+                "wallpaper-engine-workshop" => _lastBackgroundSource?.Selection?.File,
+                "workshop-preview" => _lastBackgroundSource?.Preview,
+                _ => _lastBackgroundSource?.Image,
+            },
             window = _engineBackground?.WindowName,
             fallbackReason = _backgroundError,
         },
@@ -130,11 +136,34 @@ internal sealed class VeilWindow : Window, IDisposable
             return;
         }
         _activeTarget = target;
+        if (_recovery.FailureCount == 0) _skipScene = _skipPreview = false;
         _launchInProgress = true;
         _state = "initializing";
         _launchCount++;
         _launchCancellation = new CancellationTokenSource();
         _ = ShowVeilAsync(target, _launchCancellation);
+    }
+
+    private async Task<bool> HasEntryFrameAsync(VeilDisplay target, CancellationToken token, bool native = false)
+    {
+        // A DWM registration and a completed composition can both precede the first
+        // scene frame. Give the material a bounded chance to finish loading.
+        long deadline = Environment.TickCount64 + (native ? 800 : 1200);
+        if (native) await Task.Delay(150, token);
+        bool detail = false;
+        do
+        {
+            await Task.Delay(60, token);
+            if (DisplayTargetResolver.Resolve() != target) throw new OperationCanceledException("The target changed during initialization.");
+            int result = NativeMethods.DwmFlush();
+            if (result < 0) Marshal.ThrowExceptionForHR(result);
+            if (_lastBackgroundKind == "windows-vdd" && string.IsNullOrEmpty(_backgroundSource?.Image))
+                return true; // Windows can intentionally be set to a solid color.
+            bool ready = !EntryFrame.IsBlank(target.Bounds);
+            if (ready && detail) return true;
+            detail = ready;
+        } while (Environment.TickCount64 < deadline);
+        return false;
     }
 
     private async Task ShowVeilAsync(VeilDisplay target, CancellationTokenSource cancellation)
@@ -144,18 +173,39 @@ internal sealed class VeilWindow : Window, IDisposable
         {
             NativeBubblesSettings.EnsureVisualProfile();
             await UpdateBackgroundAsync(target, token);
-            // Bubbles takes its own desktop snapshot. Finish the selected VDD
+            // Bubbles takes its own desktop snapshot. Finish the selected
             // material on the physical target before starting the native child.
-            await Dispatcher.InvokeAsync(() => _surface.InvalidateVisual(), DispatcherPriority.Render, token);
-            await Task.Delay(50, token);
-            int compositionResult = NativeMethods.DwmFlush();
-            if (compositionResult < 0) Marshal.ThrowExceptionForHR(compositionResult);
+            while (!await HasEntryFrameAsync(target, token))
+            {
+                if (_engineBackground is not null)
+                {
+                    CloseBackground(_engineBackground);
+                    _engineBackground = null;
+                    _backgroundError = "Wallpaper Engine did not produce a usable frame before capture.";
+                    _surface.InvalidateVisual();
+                }
+                else if (_surface.ShowingPreview)
+                {
+                    _surface.Load(_backgroundSource!, usePreview: false);
+                    _backgroundError = "The Workshop preview remained blank.";
+                }
+                else throw new InvalidOperationException("The Windows wallpaper frame remained blank.");
+                _lastBackgroundKind = BackgroundKind;
+            }
             token.ThrowIfCancellationRequested();
             if (!_nativeBubbles.Start(target.Bounds))
                 throw new InvalidOperationException("Another native Bubbles instance owns this session.");
             bool ready = await Task.Run(() => _nativeBubbles.WaitForWindowReady(NativeWindowReadyTimeout, token), token);
             token.ThrowIfCancellationRequested();
             if (!ready) throw new InvalidOperationException(_nativeBubbles.LastFailure ?? "Native Bubbles did not establish a usable window.");
+            if (!await HasEntryFrameAsync(target, token, native: true))
+            {
+                _skipScene = true;
+                _skipPreview = _engineBackground is null;
+                throw new InvalidOperationException("Native Bubbles captured a blank background.");
+            }
+            if (!_nativeBubbles.TryGetWindowHandle(out _))
+                throw new InvalidOperationException("Native Bubbles closed during startup.");
             if (DisplayTargetResolver.Resolve() != target) throw new OperationCanceledException("The target changed during initialization.");
             _veilVisible = true;
             _shownAt = _clock.Elapsed;
@@ -174,6 +224,9 @@ internal sealed class VeilWindow : Window, IDisposable
         finally { _launchInProgress = false; }
     }
 
+    private string BackgroundKind => _engineBackground is not null ? "wallpaper-engine-workshop" :
+        _surface.ShowingPreview ? "workshop-preview" : "windows-vdd";
+
     private async Task UpdateBackgroundAsync(VeilDisplay target, CancellationToken token)
     {
         if (_backgroundRefreshInProgress) return;
@@ -184,13 +237,15 @@ internal sealed class VeilWindow : Window, IDisposable
         {
             var source = VddBackgroundSource.Read();
             if (source == _backgroundSource && (_engineBackground is null || _engineBackground.IsAlive)) return;
-            _surface.Load(source);
+            _surface.Load(source, usePreview: !_skipPreview);
             string? error = null;
-            if (source.Selection is not null)
+            if (_skipScene)
+                error = "Using a static fallback after a blank native snapshot.";
+            else if (source.Selection is not null)
             {
                 next = new WallpaperEngineBackground(source);
                 try { await next.OpenAsync(_windowHandle, target.Bounds, token); }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch (Exception exception) { error = exception.Message; CloseBackground(next); next = null; }
             }
             token.ThrowIfCancellationRequested();
@@ -205,7 +260,7 @@ internal sealed class VeilWindow : Window, IDisposable
             next = null;
             _backgroundSource = source;
             _lastBackgroundSource = source;
-            _lastBackgroundKind = _engineBackground is null ? "windows-vdd" : "wallpaper-engine-vdd";
+            _lastBackgroundKind = BackgroundKind;
             _backgroundError = error;
             CloseBackground(previous);
         }
