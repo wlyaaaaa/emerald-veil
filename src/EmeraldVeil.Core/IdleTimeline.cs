@@ -10,6 +10,7 @@ public sealed class IdleTimeline
     private uint _lastInputTick32;
     private ulong _lastActivityTick64;
     private ulong _lastGamepadActivityTick64;
+    private ulong _lastAudioActivityTick64;
     private ulong _lastSampleTick64;
 
     public IdleObservation Observe(
@@ -17,12 +18,17 @@ public sealed class IdleTimeline
         uint currentTick32,
         ulong currentTick64,
         uint lastInputTick32,
-        bool gamepadActive = false)
+        bool gamepadActive = false,
+        bool audioActive = false)
     {
         if (currentTick64 < _lastGamepadActivityTick64)
             _lastGamepadActivityTick64 = 0;
         if (gamepadActive)
             _lastGamepadActivityTick64 = currentTick64;
+        if (currentTick64 < _lastAudioActivityTick64)
+            _lastAudioActivityTick64 = 0;
+        if (audioActive)
+            _lastAudioActivityTick64 = currentTick64;
 
         if (!inputReadSucceeded)
         {
@@ -80,7 +86,9 @@ public sealed class IdleTimeline
 
     private IdleObservation ReliableObservation(ulong currentTick64)
     {
-        var lastActivity = Math.Max(_lastActivityTick64, _lastGamepadActivityTick64);
+        var lastActivity = Math.Max(
+            _lastActivityTick64,
+            Math.Max(_lastGamepadActivityTick64, _lastAudioActivityTick64));
         var elapsedMilliseconds = currentTick64 >= lastActivity
             ? currentTick64 - lastActivity
             : 0;

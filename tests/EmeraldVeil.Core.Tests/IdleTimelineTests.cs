@@ -95,6 +95,25 @@ public sealed class IdleTimelineTests
     }
 
     [Fact]
+    public void AudioPlaybackPreventsAutomaticScreenSaverAndRestartsDelayAfterQuiet()
+    {
+        var timeline = new IdleTimeline();
+        var policy = new VeilActivationPolicy(TimeSpan.FromMinutes(6));
+
+        VeilMode ModeAt(uint tick, bool audioActive = false) =>
+            policy.Evaluate(timeline.Observe(true, tick, tick, 1_000, gamepadActive: false, audioActive: audioActive),
+                suppressActivation: false, previewRequested: false);
+
+        Assert.Equal(VeilMode.Hidden, ModeAt(361_000, audioActive: true));
+        Assert.Equal(VeilMode.Hidden, ModeAt(720_999));
+        Assert.Equal(VeilMode.Idle, ModeAt(721_000));
+        // Resumed audio dismisses an automatic screen saver and restarts the quiet delay.
+        Assert.Equal(VeilMode.Hidden, ModeAt(721_050, audioActive: true));
+        Assert.Equal(VeilMode.Hidden, ModeAt(1_081_049));
+        Assert.Equal(VeilMode.Idle, ModeAt(1_081_050));
+    }
+
+    [Fact]
     public void ReadFailureIsNeverReportedAsIdle()
     {
         var timeline = new IdleTimeline();

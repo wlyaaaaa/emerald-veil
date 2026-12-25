@@ -14,6 +14,7 @@ internal sealed class VeilController : IAsyncDisposable
     private readonly IIdleInputSource _inputSource;
     private readonly IdleTimeline _timeline = new();
     private readonly GamepadActivity _gamepad = new();
+    private readonly AudioPlaybackActivity _audio = new();
     private readonly VeilActivationPolicy _policy;
     private readonly VeilModeReconciler _reconciler = new(RendererRecoveryDelay, Stopwatch.Frequency);
     private readonly CancellationTokenSource _cancellation = new();
@@ -26,6 +27,7 @@ internal sealed class VeilController : IAsyncDisposable
     // Check on the first monitor tick. Windows can reject setting changes during logon.
     private ulong _nextRuntimePolicyCheckTick64;
     private IdleObservation _lastObservation = new(false, TimeSpan.Zero);
+    private bool _audioActive;
     private string? _lastMonitorError;
     private VeilMode _desiredMode;
     private bool _applyQueued;
@@ -49,7 +51,11 @@ internal sealed class VeilController : IAsyncDisposable
             _hotKeyError = error;
         }
     }
-    internal void Start() => _monitorTask ??= Task.Run(MonitorLoopAsync);
+    internal void Start()
+    {
+        _audio.Start();
+        _monitorTask ??= Task.Run(MonitorLoopAsync);
+    }
 
     internal object ReadStatus()
     {
@@ -64,6 +70,7 @@ internal sealed class VeilController : IAsyncDisposable
                 activationSeconds = ActivationDelay.TotalSeconds,
                 idleSeconds = _lastObservation.IdleDuration.TotalSeconds,
                 inputReliable = _lastObservation.IsReliable,
+                audioActive = _audioActive,
                 desiredMode = _desiredMode.ToString(),
                 lastMonitorError = _lastMonitorError,
                 immediateHotKey = "Ctrl+Win+E",
@@ -131,6 +138,7 @@ internal sealed class VeilController : IAsyncDisposable
             catch (OperationCanceledException) { }
         }
         _cancellation.Dispose();
+        _audio.Dispose();
     }
 
     private async Task MonitorLoopAsync()
@@ -142,14 +150,16 @@ internal sealed class VeilController : IAsyncDisposable
             {
                 var sample = _inputSource.Read();
                 bool gamepadActive = _gamepad.IsActive(sample.CurrentTick64);
+                bool audioActive = _audio.IsActive(sample.CurrentTick64);
                 var observation = _timeline.Observe(sample.Succeeded, sample.CurrentTick32,
-                    sample.CurrentTick64, sample.LastInputTick32, gamepadActive);
+                    sample.CurrentTick64, sample.LastInputTick32, gamepadActive, audioActive);
                 MaintainRuntimePolicy(sample.CurrentTick64);
                 bool suppressed;
                 bool preview;
                 lock (_stateLock)
                 {
                     _lastObservation = observation;
+                    _audioActive = audioActive;
                     suppressed = !NativeBubblesSettings.IsEnabled();
                     preview = _preview.Observe(sample.Succeeded, sample.LastInputTick32,
                         sample.CurrentTick64, allowed: !suppressed && !gamepadActive);

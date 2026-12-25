@@ -114,12 +114,14 @@ internal sealed class TrayIconHost : IDisposable
             _ => "状态待确认",
         };
         bool enabled = status.GetProperty("enabled").GetBoolean();
+        bool audioActive = status.TryGetProperty("audioActive", out var audioProp) && audioProp.GetBoolean();
+        string audioNote = audioActive ? "（音频播放中，暂缓自动启动）" : "";
         var page = new Forms.TaskDialogPage
         {
             Caption = "翠幕屏保",
             Heading = enabled ? "屏保已启用" : "屏保已停用",
             AllowCancel = true,
-            Text = $"现在：{state}\n显示：仅实体桌面屏 · {target}\n已空闲 {status.GetProperty("idleSeconds").GetDouble():0} 秒，启动门槛 {_controller.ActivationDelay.TotalSeconds:0} 秒",
+            Text = $"现在：{state}{audioNote}\n显示：仅实体桌面屏 · {target}\n已空闲 {status.GetProperty("idleSeconds").GetDouble():0} 秒，启动门槛 {_controller.ActivationDelay.TotalSeconds:0} 秒",
             Footnote = new("Ctrl+Win+E 立即启动 · 有操作即退出\n保持壁纸运行，不锁屏。"),
             Buttons = { Forms.TaskDialogButton.Close },
         };

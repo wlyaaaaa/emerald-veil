@@ -3,9 +3,9 @@
   "scope": "按需统计 Git 跟踪的自有文档、源码和配置；不含生成物及第三方",
   "metrics": {
     "docs_files": 7,
-    "code_files": 49,
+    "code_files": 50,
     "config_files": 7,
-    "tracked_files": 69
+    "tracked_files": 70
   },
   "records": {
     "docs_files": [
@@ -73,6 +73,10 @@
       },
       {
         "text": "src/EmeraldVeil.App/AssemblyInfo.cs",
+        "state_text": "已跟踪"
+      },
+      {
+        "text": "src/EmeraldVeil.App/AudioPlaybackActivity.cs",
         "state_text": "已跟踪"
       },
       {
@@ -268,10 +272,10 @@
     ]
   },
   "size": {
-    "docs_chars": 20135,
-    "code_lines": 6095,
-    "code_chars": 187433,
-    "at": "2026-12-14T20:22:27.698950+00:00"
+    "docs_chars": 20626,
+    "code_lines": 6297,
+    "code_chars": 192936,
+    "at": "2026-12-25T10:14:25.446585+00:00"
   },
   "artifacts": [
     {
@@ -297,5 +301,5 @@
       }
     }
   ],
-  "at": "2026-12-14T20:22:27.698950+00:00"
+  "at": "2026-12-25T10:14:25.446585+00:00"
 }
