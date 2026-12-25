@@ -114,6 +114,28 @@ public sealed class IdleTimelineTests
     }
 
     [Fact]
+    public void AudioPlaybackFilterIgnoresBriefChimesAndDetectsSustainedPlayback()
+    {
+        var filter = new AudioPlaybackFilter();
+
+        // Isolated 1-second notification chimes never qualify as media playback.
+        Assert.False(filter.Observe(1_000, true));
+        Assert.False(filter.Observe(2_000, true));
+        Assert.False(filter.Observe(3_600, false));
+        Assert.False(filter.Observe(10_000, true));
+        Assert.False(filter.Observe(11_000, true));
+        Assert.False(filter.Observe(13_000, false));
+
+        // Sustained playback spanning 2.5s (with a brief 1.4s pause) qualifies and clears after 1.5s quiet.
+        Assert.False(filter.Observe(20_000, true));
+        Assert.False(filter.Observe(21_000, false));
+        Assert.False(filter.Observe(21_400, true));
+        Assert.True(filter.Observe(22_500, true));
+        Assert.True(filter.Observe(23_900, false));
+        Assert.False(filter.Observe(24_100, false));
+    }
+
+    [Fact]
     public void ReadFailureIsNeverReportedAsIdle()
     {
         var timeline = new IdleTimeline();
