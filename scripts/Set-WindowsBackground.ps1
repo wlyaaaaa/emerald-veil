@@ -338,7 +338,7 @@ function Save-Preimage {
     [IO.File]::Move($temporary, $preimagePath)
 }
 
-$before = Get-CurrentState
+if ($Action -eq 'Apply') { $before = Get-CurrentState }
 $changes = [Collections.Generic.List[string]]::new()
 if ($Action -eq 'Apply' -and (-not $before.desktopMatches -or -not $before.lockScreenMatches)) {
     Save-Preimage
