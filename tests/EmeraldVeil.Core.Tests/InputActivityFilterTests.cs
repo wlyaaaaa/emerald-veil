@@ -4,6 +4,35 @@ namespace EmeraldVeil.Core.Tests;
 
 public sealed class InputActivityFilterTests
 {
+    [Fact]
+    public void IgnoredMovesDoNotHideAKeyOrInterruptRemoteMovement()
+    {
+        var filter = new InputActivityFilter();
+        void Move(uint time, int x) => filter.ObserveMouse(time, InputActivityFilter.MouseMoveMessage,
+            InputActivityFilter.InjectedMouseFlag, x, 0);
+
+        filter.Resolve(100);
+        filter.ObserveKeyboard(120);
+        Assert.Equal(120u, filter.Resolve(100));
+        Assert.Equal(120u, filter.Resolve(120));
+        filter.ObserveKeyboard(130);
+        Move(140, 1);
+        Assert.Equal(130u, filter.Resolve(140));
+
+        Move(160, 1);
+        Move(180, 2);
+        Assert.Equal(180u, filter.Resolve(180));
+    }
+
+    [Fact]
+    public void ContinuouslyChangingRawTicksWithoutHooksAreOnlyOnePollBehind()
+    {
+        var filter = new InputActivityFilter();
+        filter.Resolve(100);
+        Assert.Equal(100u, filter.Resolve(150));
+        Assert.Equal(150u, filter.Resolve(200));
+    }
+
     [Theory]
     [InlineData(InputActivityFilter.InjectedMouseFlag)]
     [InlineData(0u)]

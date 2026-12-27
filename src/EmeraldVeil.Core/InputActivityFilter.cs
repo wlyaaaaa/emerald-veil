@@ -16,11 +16,10 @@ public sealed class InputActivityFilter
 
     private bool _hasClassification;
     private uint _classifiedTimestamp;
-    private bool _classifiedAsIgnorable;
     private bool _hasAcceptedTick;
     private uint _lastAcceptedTick;
     private bool _hasPendingRawTick;
-    private uint _pendingRawTick;
+    private uint _lastRawTick;
     private bool _hasPointerPosition;
     private int _pointerX;
     private int _pointerY;
@@ -67,7 +66,7 @@ public sealed class InputActivityFilter
                 _hasUnconfirmedInjectedMove = true;
                 _unconfirmedInjectedMoveTimestamp = timestamp;
             }
-            else
+            else if (!isZeroDisplacement)
             {
                 _hasUnconfirmedInjectedMove = false;
             }
@@ -97,57 +96,35 @@ public sealed class InputActivityFilter
             {
                 _lastAcceptedTick = rawLastInputTick;
                 _hasAcceptedTick = true;
-                _hasPendingRawTick = false;
-                return rawLastInputTick;
             }
-
-            if (_hasClassification &&
-                _classifiedTimestamp == rawLastInputTick)
+            else if (_hasPendingRawTick)
             {
-                _hasPendingRawTick = false;
-                if (_classifiedAsIgnorable)
-                {
-                    return _lastAcceptedTick;
-                }
-
-                _lastAcceptedTick = rawLastInputTick;
-                return rawLastInputTick;
+                // Without a hook, accept the previous sample even if this
+                // one has changed again during continuous movement.
+                _lastAcceptedTick = _lastRawTick;
             }
 
-            if (rawLastInputTick == _lastAcceptedTick)
-            {
-                _hasPendingRawTick = false;
-                return rawLastInputTick;
-            }
-
-            // GetLastInputInfo can expose a new tick just before the matching
-            // low-level hook callback classifies it. Hold one polling sample
-            // so a suppressed no-op cannot be committed permanently by that
-            // race. If no hook classification arrives, accept the unchanged
-            // pending tick on the next sample as conservative real activity.
-            if (!_hasPendingRawTick || _pendingRawTick != rawLastInputTick)
-            {
-                _pendingRawTick = rawLastInputTick;
-                _hasPendingRawTick = true;
-                return _lastAcceptedTick;
-            }
-
-            _hasPendingRawTick = false;
-            _lastAcceptedTick = rawLastInputTick;
-            return rawLastInputTick;
+            // Only a new, unclassified tick needs a poll for the hook to
+            // catch up. A previously ignored raw tick must not be replayed.
+            _hasPendingRawTick = rawLastInputTick != _lastRawTick &&
+                rawLastInputTick != _lastAcceptedTick &&
+                (!_hasClassification || rawLastInputTick != _classifiedTimestamp);
+            _lastRawTick = rawLastInputTick;
+            return _lastAcceptedTick;
         }
     }
 
     private void ObserveClassificationUnsafe(uint timestamp, bool isIgnorable)
     {
-        if (_hasClassification && _classifiedTimestamp == timestamp)
+        // A later no-op in the same poll must not erase a real input.
+        if (!isIgnorable)
         {
-            _classifiedAsIgnorable &= isIgnorable;
-            return;
+            _lastAcceptedTick = timestamp;
+            _hasAcceptedTick = true;
         }
-
+        if (!isIgnorable || _lastRawTick == timestamp)
+            _hasPendingRawTick = false;
         _classifiedTimestamp = timestamp;
-        _classifiedAsIgnorable = isIgnorable;
         _hasClassification = true;
     }
 }
