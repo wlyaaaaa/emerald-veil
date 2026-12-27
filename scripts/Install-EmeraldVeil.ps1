@@ -69,6 +69,17 @@ function Get-OwnerPath {
     return $item.PSObject.Properties['StartupExecutable'].Value
 }
 
+function Remove-NewStartupValue {
+    param($Path, $Name, $Expected)
+    $key = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if ($null -ne $key -and
+        [string]::Equals($key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames),
+            $Expected, [StringComparison]::Ordinal) -and
+        $key.GetValueKind($Name) -eq [Microsoft.Win32.RegistryValueKind]::String) {
+        Remove-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
+    }
+}
+
 function Test-LegacyEmeraldVeilExecutable {
     if (-not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
         return $false
@@ -301,7 +312,11 @@ switch ($Action) {
         # Keep this attempt's rollback file distinct from an older .previous.
         $backupPath = "$stagedPath.rollback"
         $replacementPerformed = $false
+        $registrationRan = $false
         $hadTarget = Test-Path -LiteralPath $targetPath -PathType Leaf
+        if (-not $hadTarget -and $null -ne $existingOwner -and $existingOwner -ine $targetPath) {
+            throw 'Refusing to replace a different startup owner.'
+        }
         $beforeStop = @()
         $registrationCurrent = $hadTarget -and $existingRun -ieq $expectedCommand -and
             $existingOwner -ieq $targetPath -and
@@ -329,19 +344,32 @@ switch ($Action) {
                 [System.IO.File]::Move($backupPath, "$targetPath.previous", $true)
                 $backupPath = "$targetPath.previous"
             }
+            else {
+                # Fail a broken first launch before registering it at logon.
+                Start-OwnedResident
+                Test-ResidentState | Out-Null
+                $existingRun = Get-RunValue
+                $existingOwner = Get-OwnerPath
+                if (($null -ne $existingOwner -and $existingOwner -ine $targetPath) -or
+                    ($null -ne $existingRun -and $existingRun -ine $expectedCommand)) {
+                    throw 'Startup registration changed during installation.'
+                }
+            }
             if (-not $registrationCurrent) {
                 $maintenance = Start-Process -FilePath $targetPath -ArgumentList '--install-startup' -WindowStyle Hidden -Wait -PassThru
+                $registrationRan = $true
                 if ($maintenance.ExitCode -ne 0) {
                     throw "Startup registration failed with exit code $($maintenance.ExitCode)."
                 }
             }
 
-            Remove-OwnedLegacyRunValue
-
-            Test-InstalledState | Out-Null
-            Start-OwnedResident
+            if ($hadTarget) {
+                Test-InstalledState | Out-Null
+                Start-OwnedResident
+            }
             $installed = Test-InstalledState
             $resident = Test-ResidentState
+            Remove-OwnedLegacyRunValue
             [pscustomobject]@{
                 status = 'installed-and-running'
                 installed = $installed
@@ -361,6 +389,12 @@ switch ($Action) {
             elseif ($replacementPerformed -and -not $hadTarget) {
                 Stop-OwnedProcess
                 Remove-Item -LiteralPath $targetPath -Force -ErrorAction SilentlyContinue
+                if ($registrationRan -and $null -eq $existingRun) {
+                    Remove-NewStartupValue $runKeyPath $valueName $expectedCommand
+                }
+                if ($registrationRan -and $null -eq $existingOwner) {
+                    Remove-NewStartupValue $ownerKeyPath 'StartupExecutable' $targetPath
+                }
             }
             elseif ($hadTarget -and (Test-Path -LiteralPath $backupPath -PathType Leaf) -and
                 -not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
