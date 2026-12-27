@@ -35,7 +35,7 @@ function Get-RunValue {
     return $item.PSObject.Properties[$valueName].Value
 }
 
-function Get-LegacyRunValue {
+function Get-OwnedLegacyRunValue {
     if (-not (Test-Path -LiteralPath $runKeyPath)) {
         return $null
     }
@@ -43,17 +43,15 @@ function Get-LegacyRunValue {
     if ($null -eq $item) {
         return $null
     }
-    return $item.PSObject.Properties[$legacyValueName].Value
-}
-
-function Remove-OwnedLegacyRunValue {
-    $legacy = Get-LegacyRunValue
-    if ($null -eq $legacy) {
-        return
-    }
+    $legacy = $item.PSObject.Properties[$legacyValueName].Value
     if (-not [string]::Equals($legacy, $expectedCommand, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "Refusing to remove foreign HKCU Run value '$legacyValueName': $legacy"
     }
+    return $legacy
+}
+
+function Remove-OwnedLegacyRunValue {
+    if ($null -eq (Get-OwnedLegacyRunValue)) { return }
     Remove-ItemProperty -LiteralPath $runKeyPath -Name $legacyValueName -ErrorAction Stop
     Remove-ItemProperty -LiteralPath $approvedKeyPath -Name $legacyValueName -ErrorAction SilentlyContinue
 }
@@ -146,8 +144,8 @@ namespace EmeraldVeil
     return [EmeraldVeil.InstallJobProbe]::IsKillOnCloseJob()
 }
 
-function Test-ResidentState {
-    $ownedProcesses = @(Get-Process -Name 'EmeraldVeil' -ErrorAction SilentlyContinue | Where-Object {
+function Get-OwnedProcess {
+    Get-Process -Name 'EmeraldVeil' -ErrorAction SilentlyContinue | Where-Object {
         try {
             $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and
                 [string]::Equals($_.Path, $targetPath, [System.StringComparison]::OrdinalIgnoreCase)
@@ -155,7 +153,11 @@ function Test-ResidentState {
         catch {
             $false
         }
-    })
+    }
+}
+
+function Test-ResidentState {
+    $ownedProcesses = @(Get-OwnedProcess)
     if ($ownedProcesses.Count -ne 1) {
         throw "Expected exactly one interactive Emerald Veil resident; found $($ownedProcesses.Count)."
     }
@@ -200,15 +202,7 @@ function Test-ResidentState {
 }
 
 function Stop-OwnedProcess {
-    $ownedProcesses = @(Get-Process -Name 'EmeraldVeil' -ErrorAction SilentlyContinue | Where-Object {
-        try {
-            $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and
-                [string]::Equals($_.Path, $targetPath, [System.StringComparison]::OrdinalIgnoreCase)
-        }
-        catch {
-            $false
-        }
-    })
+    param([object[]]$OwnedProcesses = @(Get-OwnedProcess))
 
     if ($ownedProcesses.Count -eq 0) {
         return
@@ -235,10 +229,7 @@ function Start-OwnedResident {
     finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
     $deadline=[DateTime]::UtcNow.AddSeconds(5)
     do {
-        $match=@(Get-Process -Name 'EmeraldVeil' -ErrorAction SilentlyContinue|Where-Object {
-            try { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and $_.Path -ieq $targetPath }
-            catch { $false }
-        })
+        $match = @(Get-OwnedProcess)
         if($match.Count -eq 1){return}
         if($match.Count -gt 1){throw 'Multiple owned resident controllers found.'}
         Start-Sleep -Milliseconds 100
@@ -304,15 +295,17 @@ switch ($Action) {
             throw "Refusing to overwrite an executable without the Emerald Veil owner marker: $targetPath"
         }
 
+        Get-OwnedLegacyRunValue | Out-Null
         New-Item -ItemType Directory -Path $InstallDirectory -Force | Out-Null
         $stagedPath = Join-Path $InstallDirectory ('.EmeraldVeil.{0}.tmp' -f [guid]::NewGuid().ToString('N'))
-        $backupPath = "$targetPath.previous"
+        # Keep this attempt's rollback file distinct from an older .previous.
+        $backupPath = "$stagedPath.rollback"
         $replacementPerformed = $false
         $hadTarget = Test-Path -LiteralPath $targetPath -PathType Leaf
-        $wasRunning = @(Get-Process -Name 'EmeraldVeil' -ErrorAction SilentlyContinue | Where-Object {
-            try { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId -and $_.Path -ieq $targetPath }
-            catch { $false }
-        }).Count -gt 0
+        $beforeStop = @()
+        $registrationCurrent = $hadTarget -and $existingRun -ieq $expectedCommand -and
+            $existingOwner -ieq $targetPath -and
+            $null -eq (Get-ItemProperty -LiteralPath $approvedKeyPath -Name $valueName -ErrorAction SilentlyContinue)
 
         try {
             Copy-Item -LiteralPath $resolvedSource -Destination $stagedPath
@@ -322,8 +315,9 @@ switch ($Action) {
                 throw 'Staged executable hash does not match the published source.'
             }
 
-            Stop-OwnedProcess
-            if (Test-Path -LiteralPath $targetPath -PathType Leaf) {
+            $beforeStop = @(Get-OwnedProcess)
+            Stop-OwnedProcess -OwnedProcesses $beforeStop
+            if ($hadTarget) {
                 [System.IO.File]::Replace($stagedPath, $targetPath, $backupPath, $true)
             }
             else {
@@ -331,9 +325,15 @@ switch ($Action) {
             }
 
             $replacementPerformed = $true
-            $maintenance = Start-Process -FilePath $targetPath -ArgumentList '--install-startup' -WindowStyle Hidden -Wait -PassThru
-            if ($maintenance.ExitCode -ne 0) {
-                throw "Startup registration failed with exit code $($maintenance.ExitCode)."
+            if ($hadTarget) {
+                [System.IO.File]::Move($backupPath, "$targetPath.previous", $true)
+                $backupPath = "$targetPath.previous"
+            }
+            if (-not $registrationCurrent) {
+                $maintenance = Start-Process -FilePath $targetPath -ArgumentList '--install-startup' -WindowStyle Hidden -Wait -PassThru
+                if ($maintenance.ExitCode -ne 0) {
+                    throw "Startup registration failed with exit code $($maintenance.ExitCode)."
+                }
             }
 
             Remove-OwnedLegacyRunValue
@@ -349,14 +349,27 @@ switch ($Action) {
             }
         }
         catch {
-            if ($replacementPerformed -and $hadTarget -and (Test-Path -LiteralPath $backupPath -PathType Leaf)) {
+            if ($replacementPerformed -and $hadTarget) {
                 Stop-OwnedProcess
-                Copy-Item -LiteralPath $backupPath -Destination $targetPath -Force
-                if ($wasRunning) { Start-OwnedResident }
+                if ($backupPath -eq "$targetPath.previous") {
+                    Copy-Item -LiteralPath $backupPath -Destination $targetPath -Force
+                }
+                else {
+                    [System.IO.File]::Move($backupPath, $targetPath, $true)
+                }
             }
             elseif ($replacementPerformed -and -not $hadTarget) {
                 Stop-OwnedProcess
                 Remove-Item -LiteralPath $targetPath -Force -ErrorAction SilentlyContinue
+            }
+            elseif ($hadTarget -and (Test-Path -LiteralPath $backupPath -PathType Leaf) -and
+                -not (Test-Path -LiteralPath $targetPath -PathType Leaf)) {
+                # ReplaceFile can move the original aside before the new file fails to move.
+                [System.IO.File]::Move($backupPath, $targetPath)
+            }
+            if ($beforeStop.Count -gt 0 -and @(Get-OwnedProcess).Count -eq 0) {
+                Start-OwnedResident
+                Test-ResidentState | Out-Null
             }
             throw
         }
