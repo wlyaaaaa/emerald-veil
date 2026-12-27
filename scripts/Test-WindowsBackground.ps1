@@ -30,6 +30,7 @@ namespace Windows.System.UserProfile {
 '@
 function Get-LockImageBytes { return ,[byte[]]@(1) }
 function Get-PictureSelectors { return $selectors }
+function Read-BubblesIdleDelay { return $residentStatus }
 function Assert-State($desktop, $lockScreen, $label) {
     $state=Get-CurrentState
     if ($state.desktopMatches -ne $desktop -or $state.lockScreenMatches -ne $lockScreen) { throw "Failed: $label" }
@@ -61,8 +62,15 @@ try {
         $selector.value=1; Assert-State ($selector.surface -ne 'desktop') ($selector.surface -ne 'lockScreen') 'rotation enabled'
         $selector.value=0
     }
-    $LiveOutput=Join-Path $root 'live.json'; Write-BackgroundLive (Get-CurrentState); Write-BackgroundLive $null
+    $LiveOutput=Join-Path $root 'live.json'
+    $residentStatus=$null
+    Write-BackgroundLive (Get-CurrentState)
+    $live=Get-Content $LiveOutput -Raw | ConvertFrom-Json
+    if ($live.metrics.background -ne '是' -or $null -ne $live.metrics.idle_seconds -or $null -ne $live.times.idle_seconds) { throw 'Missing resident status must leave only idle data unavailable.' }
+    $residentStatus=@{seconds=123;at='2026-01-01T00:00:00Z'}
+    Write-BackgroundLive $null
     $live=Get-Content $LiveOutput -Raw | ConvertFrom-Json; if ($null -ne $live.metrics.background -or -not $live.note) { throw 'Live output replacement must preserve null and its reason.' }
+    if ($live.metrics.idle_seconds -ne $residentStatus.seconds -or [DateTimeOffset]$live.times.idle_seconds -ne [DateTimeOffset]$residentStatus.at) { throw 'Resident delay and its read time must survive unavailable wallpaper data.' }
     'Windows background: content, rotation and live-output replacement checks passed. No Windows settings changed.'
 }
 finally { if (Test-Path -LiteralPath $root) { Get-ChildItem -LiteralPath $root -File | Remove-Item -Force; Remove-Item -LiteralPath $root -Force } }
