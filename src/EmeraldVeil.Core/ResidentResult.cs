@@ -11,8 +11,9 @@ public static class ResidentResult {
         {
             var fullPath = Path.GetFullPath(path);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-            tempPath = $"{fullPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(new {
+            var stagedPath = $"{fullPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+            tempPath = stagedPath;
+            File.WriteAllText(stagedPath, JsonSerializer.Serialize(new {
                 schema = "emerald-veil.result.v1", state, result = "resident_" + state, reason_zh = reason,
                 observed_at = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)), process_id = Environment.ProcessId }));
             var attempts = Math.Max(1, maxAttempts);
@@ -20,7 +21,7 @@ public static class ResidentResult {
             {
                 try
                 {
-                    File.Move(tempPath, fullPath, overwrite: true);
+                    File.Move(stagedPath, fullPath, overwrite: true);
                     tempPath = null;
                     return true;
                 }
