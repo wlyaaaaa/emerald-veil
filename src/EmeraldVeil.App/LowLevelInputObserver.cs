@@ -120,7 +120,9 @@ internal sealed class LowLevelInputObserver : IDisposable
                     message.ToInt32(),
                     data.Flags,
                     data.Point.X,
-                    data.Point.Y);
+                    data.Point.Y,
+                    out bool isActivity);
+                if (_pendingChord && isActivity) CancelRequest();
                 if (shouldSuppress)
                 {
                     return new nint(1);

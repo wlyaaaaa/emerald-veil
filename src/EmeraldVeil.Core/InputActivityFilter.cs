@@ -41,7 +41,11 @@ public sealed class InputActivityFilter
         int message,
         uint flags,
         int x,
-        int y)
+        int y) => ObserveMouse(timestamp, message, flags, x, y, out _);
+
+    // A lone injected reposition is delivered, but does not count as activity.
+    public bool ObserveMouse(
+        uint timestamp, int message, uint flags, int x, int y, out bool isActivity)
     {
         lock (_stateLock)
         {
@@ -60,6 +64,7 @@ public sealed class InputActivityFilter
 
             bool isIgnorableForIdle = isZeroDisplacement ||
                 (isInjectedMovement && !isConfirmedInjectedStream);
+            isActivity = !isIgnorableForIdle;
 
             if (isInjectedMovement)
             {
