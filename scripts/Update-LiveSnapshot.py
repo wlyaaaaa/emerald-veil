@@ -1,6 +1,7 @@
 """Refresh public repository facts on demand; unchanged facts keep their source time."""
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -32,11 +33,23 @@ value = dict(v=1, scope='按需统计 Git 跟踪的自有文档、源码和配�
              metrics={**{k:len(v) for k,v in groups.items()}, 'tracked_files':len(files)}, records=groups,
              size=dict(docs_chars=chars['docs_files'], code_lines=lines, code_chars=chars['code_files']), artifacts=artifacts)
 output = root / 'docs/live.snapshot.json'
-old = json.loads(output.read_text(encoding='utf-8')) if output.exists() else {}
+old = {}
+if output.exists():
+    try:
+        loaded = json.loads(output.read_text(encoding='utf-8'))
+        if isinstance(loaded, dict):
+            old = loaded
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        old = {}
 old.pop('at', None)
-old.get('size', {}).pop('at', None)
+old_size = old.get('size')
+if isinstance(old_size, dict):
+    old_size.pop('at', None)
 if old != value:
     value['at'] = value['size']['at'] = datetime.now(timezone.utc).isoformat()
-    temporary = output.with_suffix('.tmp')
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    temporary.replace(output)
+    temporary = output.with_name(f'.{output.name}.{os.getpid()}.tmp')
+    try:
+        temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
