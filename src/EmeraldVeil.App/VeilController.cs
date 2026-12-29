@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Threading;
 using EmeraldVeil.Core;
+using Microsoft.Win32;
 
 namespace EmeraldVeil.App;
 
@@ -29,9 +30,14 @@ internal sealed class VeilController : IAsyncDisposable
     private IdleObservation _lastObservation = new(false, TimeSpan.Zero);
     private bool _audioActive;
     private string? _lastMonitorError;
+    private string? _runtimePolicyError;
+    private string? _applyError;
     private VeilMode _desiredMode;
     private bool _applyQueued;
     private ulong _nextLiveTick64;
+    private readonly LiveSnapshot _live = new();
+    private (bool Enabled, bool HotKey, bool Active, bool Visible) _lastLiveState;
+    private volatile bool _refreshLive;
     private volatile bool _liveQueued;
     private readonly DateTimeOffset _started = Process.GetCurrentProcess().StartTime.ToUniversalTime();
 
@@ -53,8 +59,10 @@ internal sealed class VeilController : IAsyncDisposable
     }
     internal void Start()
     {
+        if (_monitorTask is not null) return;
+        SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         _audio.Start();
-        _monitorTask ??= Task.Run(MonitorLoopAsync);
+        _monitorTask = Task.Run(MonitorLoopAsync);
     }
 
     internal object ReadStatus()
@@ -72,7 +80,7 @@ internal sealed class VeilController : IAsyncDisposable
                 inputReliable = _lastObservation.IsReliable,
                 audioActive = _audioActive,
                 desiredMode = _desiredMode.ToString(),
-                lastMonitorError = _lastMonitorError,
+                lastMonitorError = _lastMonitorError ?? _runtimePolicyError ?? _applyError,
                 immediateHotKey = "Ctrl+Win+E",
                 hotKeyAvailable = _hotKeyAvailable,
                 hotKeyError = _hotKeyError,
@@ -132,11 +140,13 @@ internal sealed class VeilController : IAsyncDisposable
             _suppressIdleUntilTick64 = sample.CurrentTick64 + (ulong)ActivationDelay.TotalMilliseconds;
         }
         _window.ResetRecovery();
+        _refreshLive = true;
         QueueMode(VeilMode.Preview);
     }
 
     public async ValueTask DisposeAsync()
     {
+        SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         _cancellation.Cancel();
         if (_monitorTask is not null)
         {
@@ -160,13 +170,15 @@ internal sealed class VeilController : IAsyncDisposable
                 var observation = _timeline.Observe(sample.Succeeded, sample.CurrentTick32,
                     sample.CurrentTick64, sample.LastInputTick32, gamepadActive, audioActive);
                 MaintainRuntimePolicy(sample.CurrentTick64);
-                bool suppressed;
+                bool enabled, hotKey, suppressed;
                 bool preview;
                 lock (_stateLock)
                 {
                     _lastObservation = observation;
                     _audioActive = audioActive;
-                    suppressed = !NativeBubblesSettings.IsEnabled();
+                    enabled = NativeBubblesSettings.IsEnabled();
+                    hotKey = _hotKeyAvailable;
+                    suppressed = !enabled;
                     preview = _preview.Observe(sample.Succeeded, sample.LastInputTick32,
                         sample.CurrentTick64, allowed: !suppressed && !gamepadActive);
                     suppressed |= !preview && sample.CurrentTick64 < _suppressIdleUntilTick64;
@@ -174,12 +186,8 @@ internal sealed class VeilController : IAsyncDisposable
                 // Display-specific blackout exclusion belongs to the display resolver;
                 // it must not freeze the shared user-session idle clock.
                 QueueMode(_policy.Evaluate(observation, suppressed, preview));
-                if (sample.CurrentTick64 >= _nextLiveTick64 && !_liveQueued)
-                {
-                    _nextLiveTick64 = sample.CurrentTick64 + 2_000;
-                    _liveQueued = true;
-                    _ = _window.Dispatcher.InvokeAsync(() => { _liveQueued = false; LiveSnapshot.Write(ReadStatus(), _started); }, DispatcherPriority.Background);
-                }
+                QueueLive(sample.CurrentTick64, enabled, hotKey);
+                lock (_stateLock) { _lastMonitorError = null; }
             }
             catch (Exception exception)
             {
@@ -189,21 +197,38 @@ internal sealed class VeilController : IAsyncDisposable
         }
     }
 
+    private void OnDisplayChanged(object? sender, EventArgs args) => _refreshLive = true;
+
+    private void QueueLive(ulong tick, bool enabled, bool hotKey)
+    {
+        var state = (enabled, hotKey, _window.IsPresentationActive, _window.IsVeilVisible);
+        if (_liveQueued || (!_refreshLive && state == _lastLiveState && tick < _nextLiveTick64)) return;
+        _refreshLive = false;
+        _lastLiveState = state;
+        _liveQueued = true;
+        _ = _window.Dispatcher.InvokeAsync(() =>
+        {
+            try { _nextLiveTick64 = _live.Write(ReadStatus(), _started, (ulong)Environment.TickCount64); }
+            finally { _liveQueued = false; }
+        }, DispatcherPriority.Background);
+    }
+
     private void MaintainRuntimePolicy(ulong currentTick64)
     {
         if (currentTick64 < _nextRuntimePolicyCheckTick64) return;
         _nextRuntimePolicyCheckTick64 = currentTick64 + (ulong)RuntimePolicyMaintenanceInterval.TotalMilliseconds;
+        // A skipped policy check says nothing about recovery from the previous failure.
+        string? error = null;
         try { _ = NativeBubblesSettings.EnsureRuntimePolicy(); }
-        catch (Exception exception)
-        {
-            lock (_stateLock) { _lastMonitorError = exception.Message; }
-        }
+        catch (Exception exception) { error = exception.Message; }
+        lock (_stateLock) { _runtimePolicyError = error; }
     }
 
     private void QueueMode(VeilMode mode)
     {
         lock (_stateLock)
         {
+            if (_desiredMode != mode) _refreshLive = true;
             _desiredMode = mode;
             if (!_reconciler.ShouldApply(mode, _window.IsPresentationActive, Stopwatch.GetTimestamp()) || _applyQueued)
                 return;
@@ -225,10 +250,11 @@ internal sealed class VeilController : IAsyncDisposable
         {
             if (mode == VeilMode.Hidden) _window.HideVeil();
             else _window.ShowVeil();
+            lock (_stateLock) { _applyError = null; }
         }
         catch (Exception exception)
         {
-            lock (_stateLock) { _lastMonitorError = exception.Message; }
+            lock (_stateLock) { _applyError = exception.Message; }
             _window.HideVeil();
         }
     }

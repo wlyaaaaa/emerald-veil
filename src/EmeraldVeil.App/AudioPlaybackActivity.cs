@@ -12,9 +12,9 @@ internal sealed class AudioPlaybackActivity : IDisposable
 {
     private const float NoiseFloor = 0.0001f;
     private const ulong StaleWatchdogMilliseconds = 250;
-    private const int DeviceReopenIntervalMilliseconds = 1_000;
+    private const int DefaultDeviceCheckMilliseconds = 1_000;
+    // Peak meters report only a short audio period. Keep the original burst/gap resolution.
     private const int SampleIntervalMilliseconds = 40;
-    private const int ErrorNotFoundHResult = unchecked((int)0x80070490);
 
     private readonly CancellationTokenSource _cancellation = new();
     private readonly AudioPlaybackFilter _filter = new();
@@ -61,11 +61,6 @@ internal sealed class AudioPlaybackActivity : IDisposable
             {
                 SampleDefaultDevice(token);
             }
-            catch (COMException exception) when (exception.HResult == ErrorNotFoundHResult)
-            {
-                _ = _filter.Observe((ulong)Environment.TickCount64, nonSystemAudible: false);
-                WaitRetry(token);
-            }
             catch
             {
                 _ = _filter.Observe((ulong)Environment.TickCount64, nonSystemAudible: false);
@@ -74,17 +69,19 @@ internal sealed class AudioPlaybackActivity : IDisposable
         }
     }
 
-    private void SampleDefaultDevice(CancellationToken token)
+    internal void SampleDefaultDevice(CancellationToken token)
     {
         IMMDeviceEnumerator? devices = null;
         IMMDevice? device = null;
         object? meterObject = null;
         object? volumeObject = null;
         object? sessionManagerObject = null;
+        IAudioSessionControl? audibleSession = null;
         try
         {
             devices = (IMMDeviceEnumerator)new MMDeviceEnumerator();
             devices.GetDefaultAudioEndpoint(0, 1, out device);
+            device.GetId(out string deviceId);
             Guid meterId = typeof(IAudioMeterInformation).GUID;
             Guid volumeId = typeof(IAudioEndpointVolume).GUID;
             Guid sessionManagerId = typeof(IAudioSessionManager2).GUID;
@@ -95,9 +92,14 @@ internal sealed class AudioPlaybackActivity : IDisposable
             var volume = (IAudioEndpointVolume)volumeObject;
             var sessionManager = (IAudioSessionManager2)sessionManagerObject;
 
-            long reopenAt = Environment.TickCount64 + DeviceReopenIntervalMilliseconds;
-            while (!token.IsCancellationRequested && Environment.TickCount64 < reopenAt)
+            long checkAt = Environment.TickCount64 + DefaultDeviceCheckMilliseconds;
+            while (!token.IsCancellationRequested)
             {
+                if (Environment.TickCount64 >= checkAt)
+                {
+                    if (!IsStillDefault(devices, deviceId)) break;
+                    checkAt = Environment.TickCount64 + DefaultDeviceCheckMilliseconds;
+                }
                 bool nonSystemAudible = false;
                 meter.GetPeakValue(out float peak);
                 if (peak > NoiseFloor)
@@ -105,7 +107,12 @@ internal sealed class AudioPlaybackActivity : IDisposable
                     volume.GetMute(out int muted);
                     volume.GetMasterVolumeLevelScalar(out float level);
                     if (muted == 0 && level > 0f)
-                        nonSystemAudible = HasAudibleNonSystemSession(sessionManager);
+                        nonSystemAudible = HasAudibleNonSystemSession(sessionManager, ref audibleSession);
+                }
+                if (!nonSystemAudible && audibleSession is not null)
+                {
+                    ReleaseCom(audibleSession);
+                    audibleSession = null;
                 }
 
                 long now = Environment.TickCount64;
@@ -118,6 +125,7 @@ internal sealed class AudioPlaybackActivity : IDisposable
         }
         finally
         {
+            ReleaseCom(audibleSession);
             ReleaseCom(sessionManagerObject);
             ReleaseCom(volumeObject);
             ReleaseCom(meterObject);
@@ -126,8 +134,39 @@ internal sealed class AudioPlaybackActivity : IDisposable
         }
     }
 
-    private static bool HasAudibleNonSystemSession(IAudioSessionManager2 sessionManager)
+    private static bool IsStillDefault(IMMDeviceEnumerator devices, string deviceId)
     {
+        devices.GetDefaultAudioEndpoint(0, 1, out var current);
+        try
+        {
+            current.GetId(out string id);
+            return id == deviceId;
+        }
+        finally { ReleaseCom(current); }
+    }
+
+    private static bool IsAudible(IAudioSessionControl control)
+    {
+        if (control is not ISimpleAudioVolume volume || control is not IAudioMeterInformation meter)
+            return false;
+        volume.GetMute(out int muted);
+        volume.GetMasterVolume(out float level);
+        if (muted != 0 || level <= 0f) return false;
+        meter.GetPeakValue(out float peak);
+        return peak * level > NoiseFloor;
+    }
+
+    private static bool HasAudibleNonSystemSession(IAudioSessionManager2 sessionManager, ref IAudioSessionControl? audible)
+    {
+        // A single positive session is sufficient. If it went quiet or expired, search
+        // all sessions on this same sample so switching players never introduces a gap.
+        if (audible is not null)
+        {
+            try { if (IsAudible(audible)) return true; }
+            catch (COMException) { }
+            ReleaseCom(audible);
+            audible = null;
+        }
         IAudioSessionEnumerator? enumerator = null;
         try
         {
@@ -142,20 +181,10 @@ internal sealed class AudioPlaybackActivity : IDisposable
                     if (control is IAudioSessionControl2 control2 && control2.IsSystemSoundsSession() == 0)
                         continue;
 
-                    if (control is ISimpleAudioVolume sessionVolume)
-                    {
-                        sessionVolume.GetMute(out int sessionMuted);
-                        sessionVolume.GetMasterVolume(out float sessionLevel);
-                        if (sessionMuted != 0 || sessionLevel <= 0f)
-                            continue;
-
-                        if (control is IAudioMeterInformation sessionMeter)
-                        {
-                            sessionMeter.GetPeakValue(out float sessionPeak);
-                            if (sessionPeak * sessionLevel > NoiseFloor)
-                                return true;
-                        }
-                    }
+                    if (!IsAudible(control)) continue;
+                    audible = control;
+                    control = null; // Ownership moves to the device loop.
+                    return true;
                 }
                 catch
                 {
@@ -175,7 +204,7 @@ internal sealed class AudioPlaybackActivity : IDisposable
     }
 
     private static void WaitRetry(CancellationToken token) =>
-        _ = token.WaitHandle.WaitOne(DeviceReopenIntervalMilliseconds);
+        _ = token.WaitHandle.WaitOne(DefaultDeviceCheckMilliseconds);
 
     private static void ReleaseCom(object? value)
     {
@@ -197,6 +226,8 @@ internal sealed class AudioPlaybackActivity : IDisposable
     private interface IMMDevice
     {
         void Activate(ref Guid iid, int clsCtx, IntPtr activationParams, [MarshalAs(UnmanagedType.IUnknown)] out object result);
+        void OpenPropertyStore();
+        void GetId([MarshalAs(UnmanagedType.LPWStr)] out string id);
     }
 
     [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

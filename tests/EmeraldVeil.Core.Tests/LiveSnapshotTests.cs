@@ -5,6 +5,33 @@ namespace EmeraldVeil.Core.Tests;
 
 public class LiveSnapshotTests
 {
+    [Fact]
+    public void WritesOnPublicChangeOrHeartbeatButNotIdleTimeAlone()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "live.json");
+        var writer = new LiveSnapshot(path);
+        ulong Write(ulong tick, int attempts) => writer.Write(new { idleSeconds = tick / 1000, enabled = true,
+            hotKeyAvailable = true, presentation = new { visible = false, eligibleTarget = (string?)null,
+                automaticRetrySuspended = false, launchCount = attempts, failureCount = 0,
+                consecutiveFailures = 0, lastFailure = (string?)null } }, DateTimeOffset.UnixEpoch, tick);
+        try
+        {
+            ulong due = Write(0, 0);
+            Assert.InRange(due, 2_001UL, 4_999UL);
+            Assert.True(File.Exists(path));
+            File.Delete(path);
+            Assert.Equal(due, Write(2_000, 0));
+            Assert.False(File.Exists(path));
+            due = Write(2_050, 1);
+            Assert.True(File.Exists(path));
+            File.Delete(path);
+            Write(due, 1);
+            Assert.True(File.Exists(path));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData(false, false, false, false, "关着")]
     [InlineData(true, false, false, true, "出错停了")]

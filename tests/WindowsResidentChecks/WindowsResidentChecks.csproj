@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AppSrc>../../src/EmeraldVeil.App</AppSrc>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/EmeraldVeil.Core/EmeraldVeil.Core.csproj" />
+    <Compile Include="$(AppSrc)/VeilController.cs;$(AppSrc)/AudioPlaybackActivity.cs;$(AppSrc)/GamepadActivity.cs;$(AppSrc)/IdleInputSource.cs;$(AppSrc)/LowLevelInputObserver.cs;$(AppSrc)/NativeMethods.cs" />
+  </ItemGroup>
+</Project>
