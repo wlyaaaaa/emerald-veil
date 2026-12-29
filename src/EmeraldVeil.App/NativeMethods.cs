@@ -27,6 +27,8 @@ internal static class NativeMethods
     internal const int WmSysKeyDown = 0x0104;
     internal const int WmSysKeyUp = 0x0105;
     internal const int VkControl = 0x11;
+    internal const int VkLeftControl = 0xA2;
+    internal const int VkRightControl = 0xA3;
     internal const int VkE = 0x45;
     internal const int VkLeftWin = 0x5B;
     internal const int VkRightWin = 0x5C;

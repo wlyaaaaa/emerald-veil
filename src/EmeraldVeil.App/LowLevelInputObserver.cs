@@ -19,14 +19,21 @@ internal sealed class LowLevelInputObserver : IDisposable
     private nint _mouseHook;
     private nint _keyboardHook;
     private bool _disposed;
-    internal bool ChordLatched { get; private set; }
+    private bool _chordLatched, _awaitingRelease;
     internal int ChordSequence { get; private set; }
 
     // A desktop transition can take the matching key-up away from this hook.
     internal void ResetChord()
     {
-        ChordLatched = false;
+        _chordLatched = _awaitingRelease = false;
         ChordSequence++;
+    }
+
+    internal bool TryAcceptRelease(int sequence)
+    {
+        if (!_awaitingRelease || ChordSequence != sequence) return false;
+        _awaitingRelease = false;
+        return true;
     }
 
     internal event EventHandler? ImmediateDisplayHotKeyPressed;
@@ -143,21 +150,26 @@ internal sealed class LowLevelInputObserver : IDisposable
                 bool keyUp = messageId is NativeMethods.WmKeyUp or NativeMethods.WmSysKeyUp;
                 if (data.VirtualKey == NativeMethods.VkE && keyDown && NativeMethods.IsImmediateDisplayModifierDown())
                 {
-                    if (!ChordLatched)
+                    if (!_chordLatched)
                     {
-                        ChordLatched = true;
+                        _chordLatched = true;
+                        _awaitingRelease = false;
                         ChordSequence++;
-                        ImmediateDisplayHotKeyPressed?.Invoke(this, EventArgs.Empty);
                     }
                     // Ctrl+Win+E belongs to Emerald Veil once the resident observer is active.
                     // Consume E so an older WM_HOTKEY registration cannot also fire.
                     return new nint(1);
                 }
-                if (data.VirtualKey == NativeMethods.VkE && keyUp && ChordLatched)
+                bool releasedE = data.VirtualKey == NativeMethods.VkE && keyUp && _chordLatched;
+                if (releasedE)
                 {
-                    ChordLatched = false;
-                    return new nint(1);
+                    _chordLatched = false;
+                    _awaitingRelease = true;
                 }
+                if (_awaitingRelease && keyUp && (releasedE || data.VirtualKey is NativeMethods.VkControl
+                    or NativeMethods.VkLeftControl or NativeMethods.VkRightControl or NativeMethods.VkLeftWin or NativeMethods.VkRightWin))
+                    ImmediateDisplayHotKeyPressed?.Invoke(this, EventArgs.Empty);
+                if (releasedE) return new nint(1);
             }
             catch (Exception exception)
             {

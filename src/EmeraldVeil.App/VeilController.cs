@@ -89,7 +89,10 @@ internal sealed class VeilController : IAsyncDisposable
         try
         {
             int sequence = observer.ChordSequence;
-            ulong deadline = NativeMethods.GetTickCount64() + 3_000;
+            // Check after the hook returns. If a modifier is still down its
+            // release will signal us again, with no polling while keys are held.
+            await Task.Delay(20, _cancellation.Token).ConfigureAwait(true);
+            if (NativeMethods.AreImmediateDisplayChordKeysHeld() || !observer.TryAcceptRelease(sequence)) return;
 
             // Low-level input and GetLastInputInfo can settle on adjacent scheduler
             // turns, and an older owner of this chord may also receive key-up. Do
@@ -97,16 +100,10 @@ internal sealed class VeilController : IAsyncDisposable
             // a short bounded quiet period after every chord key is released.
             uint stableTick = 0;
             ulong? stableSince = null;
-            while (sequence == observer.ChordSequence && NativeMethods.GetTickCount64() < deadline)
+            for (int poll = 0; poll < 150 && sequence == observer.ChordSequence; poll++)
             {
-                if (observer.ChordLatched || NativeMethods.AreImmediateDisplayChordKeysHeld())
-                {
-                    stableSince = null;
-                    await Task.Delay(20, _cancellation.Token).ConfigureAwait(true);
-                    continue;
-                }
                 var sample = _inputSource.Read();
-                if (!sample.Succeeded || sample.CurrentTick64 >= deadline) return;
+                if (!sample.Succeeded) return;
                 if (stableSince is null || sample.LastInputTick32 != stableTick)
                 {
                     stableTick = sample.LastInputTick32;
