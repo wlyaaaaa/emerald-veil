@@ -19,21 +19,20 @@ internal sealed class LowLevelInputObserver : IDisposable
     private nint _mouseHook;
     private nint _keyboardHook;
     private bool _disposed;
-    private bool _chordLatched, _awaitingRelease;
+    private bool _chordLatched, _pendingChord;
     internal int ChordSequence { get; private set; }
 
     // A desktop transition can take the matching key-up away from this hook.
     internal void ResetChord()
     {
-        _chordLatched = _awaitingRelease = false;
-        ChordSequence++;
+        _chordLatched = false;
+        CancelRequest();
     }
 
-    internal bool TryAcceptRelease(int sequence)
+    private void CancelRequest()
     {
-        if (!_awaitingRelease || ChordSequence != sequence) return false;
-        _awaitingRelease = false;
-        return true;
+        _pendingChord = false;
+        ChordSequence++;
     }
 
     internal event EventHandler? ImmediateDisplayHotKeyPressed;
@@ -148,27 +147,27 @@ internal sealed class LowLevelInputObserver : IDisposable
                 int messageId = message.ToInt32();
                 bool keyDown = messageId is NativeMethods.WmKeyDown or NativeMethods.WmSysKeyDown;
                 bool keyUp = messageId is NativeMethods.WmKeyUp or NativeMethods.WmSysKeyUp;
-                if (data.VirtualKey == NativeMethods.VkE && keyDown && NativeMethods.IsImmediateDisplayModifierDown())
+                if (data.VirtualKey == NativeMethods.VkE && keyDown && (_chordLatched || NativeMethods.IsImmediateDisplayModifierDown()))
                 {
                     if (!_chordLatched)
                     {
-                        _chordLatched = true;
-                        _awaitingRelease = false;
+                        _chordLatched = _pendingChord = true;
                         ChordSequence++;
                     }
                     // Ctrl+Win+E belongs to Emerald Veil once the resident observer is active.
                     // Consume E so an older WM_HOTKEY registration cannot also fire.
                     return new nint(1);
                 }
+                // A new press starts unrelated input. Still consume the original E-up.
+                if (_pendingChord && keyDown) CancelRequest();
                 bool releasedE = data.VirtualKey == NativeMethods.VkE && keyUp && _chordLatched;
-                if (releasedE)
-                {
-                    _chordLatched = false;
-                    _awaitingRelease = true;
-                }
-                if (_awaitingRelease && keyUp && (releasedE || data.VirtualKey is NativeMethods.VkControl
+                if (releasedE) _chordLatched = false;
+                if (_pendingChord && !_chordLatched && keyUp && (releasedE || data.VirtualKey is NativeMethods.VkControl
                     or NativeMethods.VkLeftControl or NativeMethods.VkRightControl or NativeMethods.VkLeftWin or NativeMethods.VkRightWin))
+                {
+                    ChordSequence++;
                     ImmediateDisplayHotKeyPressed?.Invoke(this, EventArgs.Empty);
+                }
                 if (releasedE) return new nint(1);
             }
             catch (Exception exception)
