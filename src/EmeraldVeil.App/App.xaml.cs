@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using EmeraldVeil.Core;
+using Microsoft.Win32;
 
 namespace EmeraldVeil.App;
 
@@ -76,11 +77,10 @@ public partial class App : System.Windows.Application
         _inputObserver = new LowLevelInputObserver(inputFilter);
         _veilWindow = new VeilWindow();
         _controller = new VeilController(_veilWindow, new Win32IdleInputSource(inputFilter), activationDelay);
-        _inputObserver.ImmediateDisplayHotKeyPressed += (_, _) => _ = _controller.RequestImmediateDisplayFromHotKeyAsync();
-        bool inputObserverStarted = _inputObserver.TryStart();
-        _controller.SetHotKeyAvailability(
-            inputObserverStarted,
-            inputObserverStarted ? null : "The existing low-level input observer could not be installed.");
+        _inputObserver.ImmediateDisplayHotKeyPressed += (_, _) => _ = _controller.RequestImmediateDisplayFromHotKeyAsync(_inputObserver);
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        StartInputObserver();
         _trayIcon = new TrayIconHost(_controller, startAtLogin);
         _commands = new SessionCommandChannel(request => Dispatcher.InvokeAsync(() => HandleCommand(request)).Task);
         _ = WallpaperEngineBackground.RecoverStaleAsync();
@@ -89,6 +89,30 @@ public partial class App : System.Windows.Application
         else if (command == "preview") _controller.RequestPreview();
         ResidentResult.TryWrite(_residentResultPath, "success", "屏保常驻程序已启动");
     }
+
+    private void StartInputObserver()
+    {
+        bool started = _inputObserver!.TryStart();
+        _controller!.SetHotKeyAvailability(started, started ? null : "The existing low-level input observer could not be installed.");
+    }
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
+            ResetShortcut(e.Reason == SessionSwitchReason.SessionUnlock);
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode is PowerModes.Suspend or PowerModes.Resume)
+            ResetShortcut(e.Mode == PowerModes.Resume);
+    }
+
+    private void ResetShortcut(bool returning) => _ = Dispatcher.InvokeAsync(() =>
+    {
+        _inputObserver!.ResetChord();
+        if (returning) StartInputObserver();
+    }, System.Windows.Threading.DispatcherPriority.Send);
 
     private string HandleCommand(string command)
     {
@@ -123,6 +147,11 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (_inputObserver is not null)
+        {
+            SystemEvents.SessionSwitch -= OnSessionSwitch;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        }
         _commands?.Dispose();
         _trayIcon?.Dispose();
         if (_controller is not null) _controller.DisposeAsync().AsTask().GetAwaiter().GetResult();

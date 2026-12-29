@@ -84,33 +84,41 @@ internal sealed class VeilController : IAsyncDisposable
     internal void RequestPreview() => RequestExplicitDisplay(PreviewDuration);
     internal void RequestImmediateDisplay() => RequestExplicitDisplay(timeout: null);
 
-    internal async Task RequestImmediateDisplayFromHotKeyAsync()
+    internal async Task RequestImmediateDisplayFromHotKeyAsync(LowLevelInputObserver observer)
     {
         try
         {
+            int sequence = observer.ChordSequence;
             ulong deadline = NativeMethods.GetTickCount64() + 3_000;
-            while (NativeMethods.AreImmediateDisplayChordKeysHeld() && NativeMethods.GetTickCount64() < deadline)
-                await Task.Delay(20, _cancellation.Token).ConfigureAwait(true);
 
             // Low-level input and GetLastInputInfo can settle on adjacent scheduler
             // turns, and an older owner of this chord may also receive key-up. Do
             // not baseline the screen saver until input has stayed unchanged for
             // a short bounded quiet period after every chord key is released.
             uint stableTick = 0;
-            ulong stableSince = 0;
-            while (NativeMethods.GetTickCount64() < deadline)
+            ulong? stableSince = null;
+            while (sequence == observer.ChordSequence && NativeMethods.GetTickCount64() < deadline)
             {
+                if (observer.ChordLatched || NativeMethods.AreImmediateDisplayChordKeysHeld())
+                {
+                    stableSince = null;
+                    await Task.Delay(20, _cancellation.Token).ConfigureAwait(true);
+                    continue;
+                }
                 var sample = _inputSource.Read();
-                if (!sample.Succeeded) return;
-                if (sample.LastInputTick32 != stableTick)
+                if (!sample.Succeeded || sample.CurrentTick64 >= deadline) return;
+                if (stableSince is null || sample.LastInputTick32 != stableTick)
                 {
                     stableTick = sample.LastInputTick32;
                     stableSince = sample.CurrentTick64;
                 }
-                if (sample.CurrentTick64 - stableSince >= 250) break;
+                if (sample.CurrentTick64 - stableSince.Value >= 250)
+                {
+                    RequestImmediateDisplay();
+                    return;
+                }
                 await Task.Delay(20, _cancellation.Token).ConfigureAwait(true);
             }
-            RequestImmediateDisplay();
         }
         catch (OperationCanceledException) { }
     }

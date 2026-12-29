@@ -7,8 +7,8 @@ namespace EmeraldVeil.App;
 /// <summary>
 /// Classifies only the latest low-level mouse/keyboard timestamp so the idle
 /// source can distinguish a zero-displacement mouse move. Hooks are
-/// observational except for suppressing that exact no-op event. Every other
-/// event is passed to the next hook; no event is logged or persisted.
+/// observational except for that exact no-op event and the display shortcut.
+/// No event is logged or persisted.
 /// </summary>
 internal sealed class LowLevelInputObserver : IDisposable
 {
@@ -19,7 +19,15 @@ internal sealed class LowLevelInputObserver : IDisposable
     private nint _mouseHook;
     private nint _keyboardHook;
     private bool _disposed;
-    private bool _immediateDisplayChordLatched;
+    internal bool ChordLatched { get; private set; }
+    internal int ChordSequence { get; private set; }
+
+    // A desktop transition can take the matching key-up away from this hook.
+    internal void ResetChord()
+    {
+        ChordLatched = false;
+        ChordSequence++;
+    }
 
     internal event EventHandler? ImmediateDisplayHotKeyPressed;
 
@@ -135,16 +143,19 @@ internal sealed class LowLevelInputObserver : IDisposable
                 bool keyUp = messageId is NativeMethods.WmKeyUp or NativeMethods.WmSysKeyUp;
                 if (data.VirtualKey == NativeMethods.VkE && keyDown && NativeMethods.IsImmediateDisplayModifierDown())
                 {
-                    bool firstPress = !_immediateDisplayChordLatched;
-                    _immediateDisplayChordLatched = true;
-                    if (firstPress) ImmediateDisplayHotKeyPressed?.Invoke(this, EventArgs.Empty);
+                    if (!ChordLatched)
+                    {
+                        ChordLatched = true;
+                        ChordSequence++;
+                        ImmediateDisplayHotKeyPressed?.Invoke(this, EventArgs.Empty);
+                    }
                     // Ctrl+Win+E belongs to Emerald Veil once the resident observer is active.
                     // Consume E so an older WM_HOTKEY registration cannot also fire.
                     return new nint(1);
                 }
-                if (data.VirtualKey == NativeMethods.VkE && keyUp && _immediateDisplayChordLatched)
+                if (data.VirtualKey == NativeMethods.VkE && keyUp && ChordLatched)
                 {
-                    _immediateDisplayChordLatched = false;
+                    ChordLatched = false;
                     return new nint(1);
                 }
             }
